@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Adam's Ytel Call Report Cleaner</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap');
+    /* Custom styles to ensure Inter font and rounded corners */
+    body {
+      font-family: "Inter", sans-serif;
+      background-color: #f3f4f6; /* Light gray background */
+    }
+    .container {
+      max-width: 700px;
+    }
+    input[type="file"] {
+      cursor: pointer;
+    }
+    button {
+      transition: background-color 0.2s ease-in-out, transform 0.1s ease-in-out;
+    }
+    button:active {
+      transform: translateY(1px);
+    }
+    .message {
+      min-height: 24px; /* Ensure space for messages */
+    }
+    /* Custom styles for the preview table */
+    .preview-table th, .preview-table td {
+      padding: 8px 12px;
+      border-bottom: 1px solid #e5e7eb;
+    }
+    .preview-table th {
+      background-color: #f9fafb;
+      text-align: left;
+      font-weight: 600;
+    }
+    /* Added box shadow for card look */
+    .card-shadow {
+        box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -2px rgba(0, 0, 0, 0.06);
+    }
+  </style>
+</head>
+<body class="flex items-center justify-center min-h-screen p-4">
+  <div class="container bg-white p-8 rounded-xl shadow-lg w-full card-shadow">
+    <h2 class="text-2xl font-bold text-center text-gray-800 mb-6">Adam's Ytel Call Report Cleaner</h2>
+    
+    <div class="space-y-4">
+      <div>
+        <label class="block text-gray-700 text-sm font-semibold mb-2" for="csvFile">
+          Select Files to Process
+        </label>
+        <div class="flex items-center justify-center w-full">
+          <!-- Multi-file support added here -->
+          <input type="file" id="csvFile" multiple class="block w-full text-sm text-gray-500
+            file:mr-4 file:py-2 file:px-4
+            file:rounded-full file:border-0
+            file:text-sm file:font-semibold
+            file:bg-blue-50 file:text-blue-700
+            hover:file:bg-blue-100" accept=".csv">
+        </div>
+      </div>
+
+      <button onclick="processViciCSV()" class="w-full bg-blue-600 text-white font-bold py-3 px-4 rounded-lg shadow-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2">
+        Process & Preview Data
+      </button>
+
+      <div id="message" class="message mt-4 text-center text-sm font-medium"></div>
+
+      <div id="previewContainer" class="mt-6 max-h-64 overflow-y-auto border border-gray-200 rounded-lg shadow-inner" style="display:none;">
+        <table id="previewTable" class="min-w-full divide-y divide-gray-200 preview-table text-sm">
+        </table>
+      </div>
+
+      <a id="downloadLink" href="#" style="display:none;" class="w-full text-center block bg-green-600 text-white font-bold py-3 px-4 rounded-lg shadow-md hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2 mt-4">
+        Download Cleaned CSV
+      </a>
+    </div>
+  </div>
+
+  <script>
+    // --- MAPPINGS ---
+    
+    // 1. Maps the file name (Campaign Code) to the desired Campaign Name for the first output column.
+    // THIS HAS BEEN UPDATED using the provided CSV chart.
+const campaignNameMapping = {
+  'VEW': 'Vistra Energy',
+  'VE': 'Vistra Energy',
+  'SNEHPL': 'SE North East HPL',
+  'SEW': 'Symmetry Energy Winback',
+  'SESC': 'Summer Energy Small Comm',
+  'SER': 'Summer Energy Resi',
+  'SECUS': 'Symmetry Energy Customer Service',
+  'SEBH': 'Symmetry Energy',
+  'SE': 'Symmetry Energy',
+  'MVA': 'MVA Campaign',
+  'IE': 'Indra Energy',
+  'HPLW': 'Horizon P and L Winback',
+  'HPLSCMD': 'Horizon P and L Small Comm MD',
+  'HPLSC': 'Horizon P and L Small Comm',
+  'HPLR': 'Horizon P and L Resi',
+  'ECO': 'Energy Center Outbound',
+  'ECI': 'Energy Center Inbound',
+  'CCEW': 'Clean Choice Energy Winbacks',
+  'CCESC': 'CCE Small Comm',
+  'CCENMOP': 'Clean Choice Energy NJ MASS OH PA',
+  'CCEN': 'Clean Choice Energy NY',
+  '1000': 'Training',
+  // Ensure all your file names (codes) are listed above!
+};
+
+    // 2. Maps the raw Vici prefix found in the TEAM: line to the final desired Office Code.
+    const agentCodeMapping = {
+      'SCC03': 'CAG03', 
+      'SCC05': 'CAG04', 
+      // Add any other agent code prefixes here: 'Vici Prefix': 'Desired Office Code',
+    };
+    // --- END MAPPINGS ---
+
+    function displayPreview(data) {
+      const table = document.getElementById('previewTable');
+      const container = document.getElementById('previewContainer');
+      table.innerHTML = ''; 
+      container.style.display = 'block';
+
+      // Only show the first 11 rows (1 header + 10 data rows) for preview
+      const previewData = data.slice(0, 11);
+
+      const headerRow = previewData[0];
+      let thead = '<thead><tr>';
+      headerRow.forEach(header => {
+        thead += `<th class="px-3 py-2 text-xs font-semibold text-gray-600 uppercase tracking-wider">${header}</th>`;
+      });
+      thead += '</tr></thead>';
+      table.innerHTML += thead;
+
+      let tbody = '<tbody>';
+      // Start from index 1 to skip the header row
+      for (let i = 1; i < previewData.length; i++) {
+        const row = previewData[i];
+        tbody += '<tr>';
+        row.forEach(cell => {
+          tbody += `<td class="text-gray-700 whitespace-nowrap">${cell}</td>`;
+        });
+        tbody += '</tr>';
+      }
+      tbody += '</tbody>';
+      table.innerHTML += tbody;
+
+      // Add a note if data was truncated
+      if (data.length > 11) {
+          const tfoot = `<tfoot><tr><td colspan="${headerRow.length}" class="text-center text-xs text-gray-500 py-2 bg-gray-50">... showing ${previewData.length - 1} of ${data.length - 1} rows processed. Download to see all data.</td></tr></tfoot>`;
+          table.innerHTML += tfoot;
+      }
+    }
+
+    // New function to handle the final steps once all files are processed
+    function finalizeAndDisplay(allCleanedData, totalFiles) {
+        const messageDiv = document.getElementById('message');
+        const downloadLink = document.getElementById('downloadLink');
+
+        if (allCleanedData.length === 0) {
+            messageDiv.textContent = `No valid agent data found in the ${totalFiles} file(s) processed.`;
+            messageDiv.classList.add('text-red-600');
+            return;
+        }
+
+        // Sort the data by Campaign Name, then Agent Name
+        allCleanedData.sort((a, b) => {
+            // Sort 1: Campaign Name (Column 0)
+            if (a[0] < b[0]) return -1;
+            if (a[0] > b[0]) return 1;
+            // Sort 2: Agent Name (Column 1) which contains the Office Code prefix
+            if (a[1] < b[1]) return -1;
+            if (a[1] > b[1]) return 1;
+            return 0;
+        });
+
+        // Add header row for the cleaned data - UPDATED TO NEW NAMES
+        allCleanedData.unshift(['Campaign(s)', 'Agent Name', 'Total Calls']); 
+
+        // Display the preview table
+        displayPreview(allCleanedData);
+
+        // Convert to CSV and create downloadable file
+        const csv = Papa.unparse(allCleanedData);
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+
+        downloadLink.href = url;
+        downloadLink.download = 'Cleaned_Ytel_Data_.csv';
+        downloadLink.style.display = 'inline-block';
+        downloadLink.textContent = `Download Merged CSV (${allCleanedData.length - 1} rows)`;
+        
+        messageDiv.textContent = `Successfully processed ${totalFiles} file(s) and cleaned ${allCleanedData.length - 1} data rows!`;
+        messageDiv.classList.remove('text-red-600');
+        messageDiv.classList.add('text-green-600');
+    }
+
+    function processViciCSV() {
+      const fileInput = document.getElementById('csvFile');
+      const messageDiv = document.getElementById('message');
+      const downloadLink = document.getElementById('downloadLink');
+      const previewContainer = document.getElementById('previewContainer');
+
+      // Clear previous states
+      messageDiv.textContent = '';
+      messageDiv.className = 'message mt-4 text-center text-sm font-medium';
+      downloadLink.style.display = 'none';
+      previewContainer.style.display = 'none';
+
+      const files = fileInput.files;
+      if (files.length === 0) {
+        messageDiv.textContent = "Please select one or more CSV files.";
+        messageDiv.classList.add('text-red-600');
+        return;
+      }
+      
+      let allCleanedData = [];
+      let filesProcessed = 0;
+      const totalFiles = files.length;
+
+      // Start processing files one by one
+      for (let i = 0; i < totalFiles; i++) {
+        const file = files[i];
+        
+        // Extract Campaign Code from the file name (e.g., "CAMPAIGN_A.csv" -> "CAMPAIGN_A")
+        const fileName = file.name;
+        const lastDot = fileName.lastIndexOf('.');
+        const campaignCode = (lastDot > 0) ? fileName.substring(0, lastDot) : fileName;
+        
+        // Look up the full Campaign Name using the code
+        const campaignName = campaignNameMapping[campaignCode] || campaignCode; // Fallback to code if name not found
+
+        Papa.parse(file, {
+          header: false,
+          skipEmptyLines: false,
+          complete: function(results) {
+            
+            let rawData = results.data;
+            let cleanedDataForFile = [];
+            let currentOfficeCode = 'N/A'; 
+            let currentAgentNameColIdx = -1;
+            let currentCallsColIdx = -1;
+            
+            // --- Core Parsing Loop for a single file ---
+            for (let j = 0; j < rawData.length; j++) {
+              const row = rawData[j];
+              
+              if (row[0]) {
+                const firstCol = String(row[0]).trim();
+                
+                // 1. Check for a new TEAM entry (Column A)
+                if (firstCol.includes("TEAM:")) {
+                  currentAgentNameColIdx = -1;
+                  currentCallsColIdx = -1;
+                  
+                  const startIndex = firstCol.indexOf("TEAM:") + 5; 
+                  const rawTeamDetails = firstCol.substring(startIndex).trim(); 
+                  const parts = rawTeamDetails.split(' - ');
+                  
+                  let rawPrefix = 'N/A';
+                  if (parts.length >= 1) {
+                    rawPrefix = parts[0].split('_')[0].trim();
+                  }
+
+                  // Find the final Office Code after mapping
+                  currentOfficeCode = agentCodeMapping[rawPrefix] || rawPrefix;
+                  
+                  continue; 
+                } 
+                
+                // 2. Check for the Agent Header row (Column A)
+                else if (currentOfficeCode !== 'N/A' && firstCol === "Agent Name") {
+                  currentAgentNameColIdx = 0; // Agent Name is in Column 1 (index 0)
+                  currentCallsColIdx = 2;     // Calls is in Column 3 (index 2)
+                  continue; 
+                } 
+                
+                // 3. Process Agent Data row
+                else if (currentAgentNameColIdx === 0 && currentCallsColIdx === 2 && !firstCol.startsWith("TOTALS:")) {
+                  const agentNameRaw = (row[currentAgentNameColIdx] !== undefined && row[currentAgentNameColIdx] !== null) ? String(row[currentAgentNameColIdx]).trim() : '';
+                  const callsRaw = (row[currentCallsColIdx] !== undefined && row[currentCallsColIdx] !== null) ? String(row[currentCallsColIdx]).trim() : '';
+                  const parsedCalls = parseInt(callsRaw, 10);
+                  
+                  if (agentNameRaw && !isNaN(parsedCalls)) {
+                    // Create the Agent Name string with the Office Code prefix
+                    const finalAgentName = `${currentOfficeCode} - ${agentNameRaw}`;
+                    
+                    cleanedDataForFile.push([
+                      campaignName,      // Column 1: Campaign Name
+                      finalAgentName,    // Column 2: Office Code - Agent Name
+                      parsedCalls        // Column 3: Calls
+                    ]);
+                  }
+                }
+              } else {
+                // If row[0] is blank: this signals the end of the current team's agent list.
+                if (currentOfficeCode !== 'N/A') {
+                    currentOfficeCode = 'N/A';
+                    currentAgentNameColIdx = -1;
+                    currentCallsColIdx = -1;
+                }
+              }
+            }
+            // --- End Core Parsing Loop ---
+
+            // Merge results from this file
+            allCleanedData.push(...cleanedDataForFile);
+            
+            // Check if all files are processed
+            filesProcessed++;
+            if (filesProcessed === totalFiles) {
+                finalizeAndDisplay(allCleanedData, totalFiles);
+            }
+
+          },
+          error: function(err, file) {
+            console.error(`Error parsing file ${fileName}:`, err);
+            // Even on error, we must still increment the counter
+            filesProcessed++;
+            if (filesProcessed === totalFiles) {
+                finalizeAndDisplay(allCleanedData, totalFiles);
+            }
+            messageDiv.textContent = `Error parsing CSV file: ${fileName}. Check console for details.`;
+            messageDiv.classList.add('text-red-600');
+          }
+        });
+      }
+    }
+  </script>
+</body>
+</html>
